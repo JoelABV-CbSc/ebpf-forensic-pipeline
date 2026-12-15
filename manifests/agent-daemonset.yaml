@@ -1,0 +1,104 @@
+# DaemonSet – Agente Forense eBPF
+# Proyecto Capstone UDLA
+# Despliega el agente en cada nodo del clúster Kubernetes
+
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: forensic-agent
+  namespace: kube-system
+  labels:
+    app: forensic-agent
+spec:
+  selector:
+    matchLabels:
+      app: forensic-agent
+  template:
+    metadata:
+      labels:
+        app: forensic-agent
+    spec:
+      hostPID: true          # Acceso a /proc/ de todos los procesos del nodo
+      tolerations:
+        - operator: Exists   # Ejecutar en todos los nodos (incluido control-plane)
+      containers:
+        - name: forensic-agent
+          image: forensic-agent:v2
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            privileged: true  # Necesario para leer /proc/ de otros pods
+          env:
+            - name: TETRAGON_LOG
+              value: "/var/log/tetragon/tetragon.log"
+            - name: MINIO_ENDPOINT
+              value: "minio-service:9000"      # Cambiar al endpoint real
+            - name: MINIO_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: minio-credentials
+                  key: access-key
+            - name: MINIO_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: minio-credentials
+                  key: secret-key
+            - name: MINIO_BUCKET
+              value: "evidencias-forenses"
+            - name: MINIO_USE_SSL
+              value: "false"
+            # ── Integración CrowdStrike NG-SIEM (bucket S3 real + SQS) ────────
+            - name: NGSIEM_S3_ENDPOINT
+              value: "s3.us-east-2.amazonaws.com"
+            - name: NGSIEM_S3_BUCKET
+              value: "udla-ebpf-forensic-ngsiem-joel2026"
+            - name: NGSIEM_S3_REGION
+              value: "us-east-2"
+            - name: NGSIEM_S3_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: ngsiem-credentials
+                  key: access-key
+            - name: NGSIEM_S3_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: ngsiem-credentials
+                  key: secret-key
+          volumeMounts:
+            - name: tetragon-log
+              mountPath: /var/log/tetragon
+              readOnly: true
+            - name: proc
+              mountPath: /proc
+              readOnly: true
+      volumes:
+        - name: tetragon-log
+          hostPath:
+            path: /var/log/tetragon
+        - name: proc
+          hostPath:
+            path: /proc
+---
+# Secret de credenciales MinIO (reemplazar valores en base64)
+apiVersion: v1
+kind: Secret
+metadata:
+  name: minio-credentials
+  namespace: kube-system
+type: Opaque
+data:
+  access-key: bWluaW9hZG1pbg==       # minioadmin (base64)
+  secret-key: bWluaW9hZG1pbjEyMw==   # minioadmin123 (base64)
+---
+# Secret de credenciales para el bucket S3 de CrowdStrike NG-SIEM
+# IMPORTANTE: generar el base64 con `echo -n '<valor>' | base64 -w0`
+# dentro de una sesión Linux (no PowerShell), para evitar bytes nulos
+# por codificación UTF-16. Reemplazar los valores de ejemplo.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: ngsiem-credentials
+  namespace: kube-system
+type: Opaque
+data:
+  access-key: UkVFTVBMQVpBUExBQ0VIT0xERVI=       # placeholder, reemplazar
+  secret-key: UkVFTVBMQVpBUExBQ0VIT0xERVJTRUNSRVQ= # placeholder, reemplazar

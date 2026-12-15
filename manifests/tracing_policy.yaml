@@ -1,0 +1,59 @@
+# TracingPolicy – Sensor eBPF del agente forense
+# Proyecto Capstone UDLA · Cilium Tetragon v1.1.0
+# Intercepta las 4 syscalls mapeadas a MITRE ATT&CK T1059.004, T1105, T1611
+
+apiVersion: cilium.io/v1alpha1
+kind: TracingPolicy
+metadata:
+  name: ebpf-forensic-sensor
+  namespace: kube-system
+spec:
+  kprobes:
+
+    # ── execve (T1059.004 – Unix Shell) ────────────────────────────────────────
+    - call: "sys_execve"
+      syscall: true
+      args:
+        - index: 0
+          type: "string"   # pathname del ejecutable
+        - index: 1
+          type: "string"   # argv[0]
+      selectors:
+        - matchNamespaces:
+            - operator: NotIn
+              values: ["kube-system"]  # ignora el propio DaemonSet
+
+    # ── openat (T1105 – Ingress Tool Transfer) ─────────────────────────────────
+    - call: "sys_openat"
+      syscall: true
+      args:
+        - index: 1
+          type: "string"   # pathname del archivo abierto
+        - index: 2
+          type: "int"      # flags (O_WRONLY, O_CREAT, etc.)
+      selectors:
+        - matchArgs:
+            - index: 2
+              operator: "Mask"
+              values: ["1"]  # O_WRONLY – escritura de nuevos binarios
+
+    # ── connect (T1105 – C2 outbound) ──────────────────────────────────────────
+    - call: "sys_connect"
+      syscall: true
+      args:
+        - index: 0
+          type: "int"       # file descriptor del socket
+        - index: 1
+          type: "sock"      # struct sockaddr (IP + puerto destino)
+
+    # ── clone (T1611 – Escape to Host) ─────────────────────────────────────────
+    - call: "sys_clone"
+      syscall: true
+      args:
+        - index: 0
+          type: "uint64"    # flags (CLONE_NEWNS, CLONE_NEWPID, etc.)
+      selectors:
+        - matchArgs:
+            - index: 0
+              operator: "Mask"
+              values: ["131072"]  # CLONE_NEWNS – namespace mounting escape
